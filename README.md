@@ -34,7 +34,8 @@ The SAFE node talks to the real actuator or to the plant emulator on the same bu
 | PC tools, CAN access, traceability | working |
 | Actuator characterization (friction, cogging, step responses, controller gains) | working |
 | Simulink actuator model, validated against the actuator | working, gaps below |
-| Code generation of the model to STM32 #1 | next |
+| Reduced real-time model ([simulation/rt](simulation/rt)), single-precision C generated with MATLAB Coder | working, validated against the full model |
+| STM32 project for the plant emulator (CAN node that answers like the actuator) | next |
 | Safety algorithms on STM32 #2 and CI-triggered HIL runs with fault injection | next |
 
 ## Approach
@@ -44,6 +45,7 @@ The SAFE node talks to the real actuator or to the plant emulator on the same bu
 3. **Characterize.** [friction_test.py](tools/friction_test.py) measures Coulomb and viscous friction from speed sweeps and the cogging torque from slow sweeps; [step_test.py](tools/step_test.py) records step responses in current, speed and position mode; [comm_loss_test.py](tools/comm_loss_test.py) checks what the motor does when commands stop.
 4. **Model.** [actuator_model.slx](simulation/actuator_model.slx) is a dq-frame PMSM with the driver's cascade (current PI, speed PI, position planner and PID) and two modes like the driver's commands: current (0xA1) and position-speed (0xA4, or 0xA2 without a position command). Every parameter has a source tag in [actuator_params.m](simulation/actuator_params.m): datasheet, derived, measured, fitted or placeholder. The motor's own controller gains are read with `rmd_can.py params`.
 5. **Validate.** `compare_with_hardware.m` replays each recorded step test in the model and plots both.
+6. **Real time.** [simulation/rt](simulation/rt) holds a reduced model (5 kHz step, current loop as a two-state electrical model, stick-slip friction) as one plain function. `compare_with_hardware(reduced=true)` checks it against the full model (angle and speed within 1.5 % of the range, [position plot](docs/figures/compare_position_reduced.png)) and `rt_codegen` generates single-precision C for the Cortex-M4F.
 
 ## Results
 
@@ -105,4 +107,4 @@ The actuator is a commercial black box; this is a bench project, not a certified
 
 ## Next
 
-Reduce the model for real time and generate code for the STM32 plant emulator (Simulink Coder and Embedded Coder are available), then the safety algorithms on the second STM32 and CI-triggered HIL runs with fault injection.
+Build the STM32 project for the plant emulator (CubeIDE, CAN node with the actuator's protocol and the 3 ms command rule, the generated model in a fixed-rate loop and a timing measurement), then the safety algorithms on the second STM32 and CI-triggered HIL runs with fault injection.

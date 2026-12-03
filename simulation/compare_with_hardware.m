@@ -24,10 +24,12 @@ arguments
     options.driver (1,1) struct = struct()        % overrides of actuator.driver fields, e.g. driver=struct('position_ki_radps_per_rad_s', 400)
     options.mechanical (1,1) struct = struct()    % overrides of actuator.mechanical fields, e.g. mechanical=struct('J_rotor_kg_m2', 4e-4)
     options.plot (1,1) logical = true             % false: only compute the error table (for parameter scans)
+    options.reduced (1,1) logical = false         % also run the reduced real-time model (simulation/rt) and overlay it
     options.save (1,1) logical = true
 end
 
 root = fileparts(fileparts(mfilename('fullpath')));
+addpath(fullfile(root, 'simulation', 'rt'));
 actuator = actuator_params();
 for field = string(fieldnames(options.driver))'
     actuator.driver.(field) = options.driver.(field);
@@ -95,12 +97,22 @@ for mode = modes
         'iq', struct('t', reply.t_s, 'hw', reply.iq_a, 'sim', iq_sim, 'label', 'torque current i_q [A]'), ...
         'speed', struct('t', reply.t_s, 'hw', reply.speed_dps, 'sim', speed_sim, 'label', 'speed [deg/s]'), ...
         'angle', struct('t', angle.t_s, 'hw', angle.angle_deg, 'sim', angle_sim, 'label', 'angle [deg]'));
+    if options.reduced
+        [iq_red, speed_red, angle_red] = run_reduced(actuator, mode, inputs, t, options.supply_V, reply.t_s, angle.t_s);
+        signals.iq.red = iq_red;
+        signals.speed.red = speed_red;
+        signals.angle.red = angle_red;
+    end
     for name = ["iq" "speed" "angle"]
         s = signals.(name);
         err = rms(s.hw - s.sim, 'omitnan');
         span = max(s.hw) - min(s.hw);
-        summary = [summary; table(mode, name, err, err / max(span, eps), ...
-            'VariableNames', {'mode', 'signal', 'rms_error', 'rms_error_over_range'})]; %#ok<AGROW>
+        red_vs_full = NaN;
+        if options.reduced
+            red_vs_full = rms(s.red - s.sim, 'omitnan') / max(span, eps);
+        end
+        summary = [summary; table(mode, name, err, err / max(span, eps), red_vs_full, ...
+            'VariableNames', {'mode', 'signal', 'rms_error', 'rms_error_over_range', 'reduced_vs_full_over_range'})]; %#ok<AGROW>
     end
     if mode == "current" && options.plot
         fprintf('current mode: peak measured iq %.3f A for a peak command of %.3f A (ratio %.2f); the model assumes host_current_scale = %.2f\n', ...
@@ -116,6 +128,31 @@ if options.plot
     disp(summary);
 end
 results = summary;
+end
+
+function [iq, speed, angle] = run_reduced(actuator, mode, inputs, t, vdc, t_reply, t_angle)
+% Run the reduced real-time model (simulation/rt) on the same commands and return its telemetry.
+P = rt_params(actuator);
+S = rt_state(0);
+n = floor(t(end) / P.Ts);
+tr = (0:n-1)' * P.Ts;
+theta_ref = interp1(t, inputs.theta_ref, tr, 'previous', 'extrap');
+omega_ref = interp1(t, inputs.omega_ref, tr, 'previous', 'extrap');
+iq_cmd = interp1(t, inputs.torque_ref, tr, 'previous', 'extrap') / P.Kt;
+pos_valid = interp1(t, inputs.position_command, tr, 'previous', 'extrap');
+u = struct('mode', double(mode ~= "current"), 'pos_valid', 0, 'theta_ref', 0, 'omega_ref', 0, 'iq_cmd', 0, 'vdc', vdc, 'load', 0);
+log = zeros(n, 3);
+for k = 1:n
+    u.pos_valid = pos_valid(k);
+    u.theta_ref = theta_ref(k);
+    u.omega_ref = omega_ref(k);
+    u.iq_cmd = iq_cmd(k);
+    [S, y] = actuator_rt_step(S, u, P);
+    log(k, :) = [y.iq, y.omega_f, y.theta];
+end
+iq = interp1(tr, log(:, 1), t_reply);
+speed = rad2deg(interp1(tr, log(:, 2), t_reply));
+angle = rad2deg(interp1(tr, log(:, 3), t_angle));
 end
 
 function plot_mode(mode, setpoint, t, signals, root, do_save)
@@ -136,6 +173,9 @@ for k = 1:3
     end
     plot(ax, s.t, s.hw, 'k-', 'LineWidth', 1.6, 'DisplayName', 'hardware');
     plot(ax, s.t, s.sim, '-', 'Color', [0 0.447 0.741], 'LineWidth', 1.4, 'DisplayName', 'simulation');
+    if isfield(s, 'red')
+        plot(ax, s.t, s.red, '--', 'Color', [0.85 0.33 0.1], 'LineWidth', 1.2, 'DisplayName', 'reduced real-time model');
+    end
     grid(ax, 'on');
     box(ax, 'on');
     ylabel(ax, s.label);
@@ -145,10 +185,14 @@ for k = 1:3
     ax.FontSize = 10;
 end
 if do_save
+    suffix = "";
+    if isfield(signals.iq, 'red')
+        suffix = "_reduced";   % keep the three-curve plot apart from the published two-curve plot
+    end
     folder = fullfile(root, 'docs', 'figures');
     if ~isfolder(folder)
         mkdir(folder);
     end
-    exportgraphics(fig, fullfile(folder, "compare_" + mode + ".png"), 'Resolution', 200);
+    exportgraphics(fig, fullfile(folder, "compare_" + mode + suffix + ".png"), 'Resolution', 200);
 end
 end

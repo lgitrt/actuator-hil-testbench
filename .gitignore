@@ -7,3 +7,4 @@ slprj/
 *.slxc
 *.autosave
 *.asv
+simulation/rt/build/
