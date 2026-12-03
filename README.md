@@ -1,5 +1,7 @@
 # Actuator HIL testbench
 
+> **Work in progress.**
+
 Hardware-in-the-loop (HIL) testbench for safety algorithms on an STM32. A Simulink model of a real actuator runs as generated code on one STM32 and answers on CAN like the actuator; a second STM32 runs the safety algorithms under test against it. The real actuator, an RMD-L-7015 (MC200 driver), sits on the same CAN line for characterization: its measurements parameterize the model, and the same tests can be run against the real and the emulated actuator. A PC on the bus orchestrates the tests and collects the data. The model also feeds the [rotary inverted double pendulum](https://github.com/lgitrt/RL-Rotary-Inverted-Double-Pendulum) simulation.
 
 ## Setup
@@ -21,13 +23,11 @@ flowchart LR
     ACT <--> BUS
     PSU -- power --> ACT
 
-    classDef done fill:#e8f1fb,stroke:#1f5fa8,color:#111;
-    classDef planned fill:#fff,stroke:#777,stroke-dasharray:5 4,color:#111;
-    class PC,PCAN,ACT,PSU done;
-    class PLANT,SAFE planned;
+    classDef node fill:#e8f1fb,stroke:#1f5fa8,color:#111;
+    class PC,PCAN,BUS,PLANT,SAFE,ACT,PSU node;
 ```
 
-Solid blue is built and in use; dashed is the planned HIL part. The SAFE node talks to the real actuator or to the plant emulator on the same bus, so one test suite can run against both and the PC logs everything.
+The SAFE node talks to the real actuator or to the plant emulator on the same bus, so one test suite can run against both and the PC logs everything.
 
 | Part | Status |
 |---|---|
