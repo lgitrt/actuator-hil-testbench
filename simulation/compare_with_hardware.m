@@ -1,4 +1,4 @@
-function results = compare_with_hardware(modes, options)
+function [results, all_signals] = compare_with_hardware(modes, options)
 %COMPARE_WITH_HARDWARE Replay the measured step tests in the Simulink model and plot both.
 %
 %   compare_with_hardware()                    all three modes
@@ -8,7 +8,8 @@ function results = compare_with_hardware(modes, options)
 %   Reads measurements/step_<mode>.csv (written by tools/step_test.py), feeds the commands that were sent
 %   to the actuator into actuator_model for the same control mode, and plots measured against simulated
 %   telemetry in docs/figures/compare_<mode>.png. The measurement is never modified. It returns a table
-%   with the RMS error of each signal, also as a fraction of the measured peak-to-peak value.
+%   with the RMS error of each signal, also as a fraction of the measured peak-to-peak value. The second
+%   output holds the measured and simulated signals per mode (all_signals.<mode>.<signal>.hw / .sim / .t).
 %
 %   The model has two modes, like the driver's command types: controlSelector 0 = current (torque, 0xA1),
 %   1 = position-speed. In position-speed mode a position command (position_command_ts = 1) runs planner,
@@ -106,6 +107,7 @@ for mode = modes
             max(abs(reply.iq_a)), max(abs(cmd.setpoint)), max(abs(reply.iq_a)) / max(abs(cmd.setpoint)), actuator.driver.host_current_scale);
     end
 
+    all_signals.(mode) = signals;
     if options.plot
         plot_mode(mode, setpoint, t, signals, root, options.save);
     end

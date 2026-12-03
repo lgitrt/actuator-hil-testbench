@@ -68,9 +68,9 @@ RMS error as a fraction of the measured range:
 |---|---|---|---|
 | current | 0.04 | 0.05 | 0.22 |
 | speed | 0.15 | 0.03 | 0.01 |
-| position | 0.17 | 0.04 | 0.01 |
+| position | 0.13 | 0.015 | 0.003 |
 
-Known gaps: in position mode the simulation hunts at standstill while the real motor holds still (the iq errors); static friction near the detent edges is too high; the speed-loop gain unit is uncertain by a factor of 2 (`speed_gain_scale`, fitted); Kt itself is not measured, so absolute torques in N·m are uncertain.
+Known gaps: the position-hold current in the simulation shows a slow stick-slip sawtooth that the hardware does not (the iq errors); in current mode the simulated shaft stays stuck after the second pulse where the real one springs back into the detent; the speed-loop gain unit is uncertain by a factor of 2 (`speed_gain_scale`) and the position integral gain by a factor of 10 (`position_ki_scale`), both fitted; Kt itself is not measured, so absolute torques in N·m are uncertain.
 
 ## Usage
 
@@ -105,4 +105,4 @@ The actuator is a commercial black box; this is a bench project, not a certified
 
 ## Next
 
-Remove the standstill hunting, resolve the speed-loop gain unit, then use the model to drive the pendulum simulation and run a CI-triggered hardware test with fault injection.
+Reduce the model for real time and generate code for the STM32 plant emulator (Simulink Coder and Embedded Coder are available), then the safety algorithms on the second STM32 and CI-triggered HIL runs with fault injection.

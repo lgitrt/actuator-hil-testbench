@@ -151,6 +151,14 @@ function actuator = actuator_params()
     d.position_ki_radps_per_rad_s = g.position_ki * 1e3 * (pi/180) / counts_to_rad; % [derived] (rad/s) per (rad*s)
     d.position_kd_radps_per_radps = g.position_kd * 1e3 * (pi/180) / counts_to_rad; % [derived]
     d.position_max_speed_dps = 360;          % speed limit of the position command, as sent by tools/step_test.py (--max-speed)
+    % The position loop acts on the planner's trajectory with the planner's speed fed forward. Without the
+    % feed-forward the integral gain has to follow the moving reference, and then it winds up against the
+    % cogging and stiction at standstill and the simulation hunts (hold speed ripple 23 deg/s against 4 deg/s
+    % on the hardware). With it, the integral gain can be small. Both are FITTED to the position step test;
+    % the unit of the motor's integral gain is not documented, so 0.1 times the "per sample" reading is used.
+    d.position_feedforward   = 1;            % [FITTED] share of the planner's speed added to the position loop output (0..1)
+    d.position_ki_scale      = 0.1;          % [FITTED] factor on the position integral gain
+    d.position_ki_radps_per_rad_s = d.position_ki_scale * d.position_ki_radps_per_rad_s;
     d.speed_accel_limit_dps2 = g.speed_accel_dps2;       % [MEASURED] speed planning of the 0xA2 command
     d.position_accel_limit_dps2 = g.position_accel_dps2; % [MEASURED] position planning of the 0xA4 command
 
