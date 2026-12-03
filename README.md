@@ -64,15 +64,17 @@ Hardware (black) against simulation (blue) for the same commands, [current](docs
 <img src="docs/figures/compare_position.png" width="32%" alt="Position mode">
 </p>
 
-RMS error as a fraction of the measured range:
+RMS error as a fraction of the measured range, on the recordings used for tuning / on separate recordings with other amplitudes ([current](docs/figures/compare_current_validation.png), [speed](docs/figures/compare_speed_validation.png), [position](docs/figures/compare_position_validation.png)):
 
 | Mode | iq | speed | angle |
 |---|---|---|---|
-| current | 0.04 | 0.05 | 0.22 |
-| speed | 0.15 | 0.03 | 0.01 |
-| position | 0.13 | 0.015 | 0.003 |
+| current | 0.04 / 0.03 | 0.07 / 0.06 | 0.12 / 0.16 |
+| speed | 0.15 / 0.11 | 0.03 / 0.03 | 0.01 / 0.01 |
+| position | 0.15 / 0.18 | 0.02 / 0.02 | 0.003 / 0.002 |
 
-Known gaps: the position-hold current in the simulation shows a slow stick-slip sawtooth that the hardware does not (the iq errors); in current mode the simulated shaft stays stuck after the second pulse where the real one springs back into the detent; the speed-loop gain unit is uncertain by a factor of 2 (`speed_gain_scale`) and the position integral gain by a factor of 10 (`position_ki_scale`), both fitted; Kt itself is not measured, so absolute torques in N·m are uncertain.
+`fit_model.m` fits parameters to the recordings and scores them on the separate ones. Only the rotor inertia was kept: fitting it alone gave almost the whole gain and held up on the new data, while fitting ten parameters gave little more and pushed several to their bounds. The loop gains are already at their optimum, so what is left is model structure.
+
+Known gaps: after a current pulse the real shaft springs back into the detent while the simulated shaft sticks where it stops (friction without presliding); the position-hold current in the simulation shows a slow stick-slip sawtooth that the hardware does not (the iq errors); the speed-loop gain unit is uncertain by a factor of 2 (`speed_gain_scale`) and the position integral gain by a factor of 10 (`position_ki_scale`); Kt itself is not measured, so absolute torques in N·m are uncertain.
 
 ## Usage
 

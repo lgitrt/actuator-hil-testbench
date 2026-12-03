@@ -43,14 +43,17 @@ function actuator = actuator_params()
     e.current_sense_noise_A = 0.02;  % [PLACEHOLDER] invented, measure from telemetry at standstill
 
     %% Mechanical
-    % Rotor inertia. Kt/J is fitted to the current-mode step responses (compare_with_hardware, current mode):
-    % 550 rad/s^2 per A of telemetry iq, with friction and cogging in the model. The earlier 1100 from the
-    % short torque pulses was too high. J follows from Kt, so the simulated currents, speeds and angles do not
-    % depend on Kt itself, but the torque the actuator exerts on a load (the pendulum) does. J is 4.7x the
-    % datasheet value; the datasheet rotor inertia and the true Kt are not resolved.
+    % Rotor inertia. Kt/J is fitted to the current-mode step responses with friction and cogging in the model
+    % (simulation/fit_model.m, J alone): 352 rad/s^2 per A of telemetry iq. Fitting only J gave almost the whole
+    % improvement and held up on separate recordings (measurements/validation) with other amplitudes; fitting
+    % ten parameters gave little more and pushed several to their bounds. The earlier 550 (fitted before
+    % cogging and stiction were modelled) and 1100 (short pulses) were too high. J follows from Kt, so the
+    % simulated currents, speeds and angles do not depend on Kt itself, but the torque the actuator exerts
+    % on a load (the pendulum) does. J is 8.5x the datasheet value; the datasheet rotor inertia and the true
+    % Kt are not resolved.
     m.J_rotor_datasheet_kg_m2 = 933e-7;                    % [datasheet] 933 g*cm^2
-    Kt_over_J_radps2_per_A = 550;                          % [MEASURED] current-mode steps, telemetry iq
-    m.J_rotor_kg_m2 = e.Kt_dq_Nm_per_A / Kt_over_J_radps2_per_A;   % [MEASURED ratio / derived] used by the model
+    Kt_over_J_radps2_per_A = 352;                          % [FITTED] current-mode steps, validated on separate recordings
+    m.J_rotor_kg_m2 = e.Kt_dq_Nm_per_A / Kt_over_J_radps2_per_A;   % [FITTED ratio / derived] used by the model
     m.mass_kg       = 0.36;          % [datasheet]
     m.gear_ratio    = 1;             % assumption: datasheet lists no reducer
     m.T_nominal_Nm      = 1.0;       % [datasheet]
