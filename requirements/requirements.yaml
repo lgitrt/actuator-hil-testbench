@@ -10,7 +10,7 @@
     The bench supply path shall limit current to TBD A and shall not
     collapse below the actuator's minimum supply voltage when the
     actuator is powered up.
-  source: "Observed: laptop adapter collapsed to about 2 V on connection. Datasheet supply range 12-24 V."
+  source: "Observed: an unlimited supply collapsed to about 2 V on connection. Datasheet supply range 12-24 V."
   verification: test (bench), inspection
   safety_relevant: true
   status: draft

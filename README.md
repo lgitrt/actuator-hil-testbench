@@ -1,6 +1,41 @@
 # Actuator HIL testbench
 
-Automated, requirements-traced testing of an RMD-L-7015 actuator (MC200 driver) over CAN, and a Simulink model of it whose parameters are measured on the bench. The model is meant to drive the simulation of the [rotary inverted double pendulum](https://github.com/lgitrt/RL-Rotary-Inverted-Double-Pendulum). The actuator is a commercial black box: this is a bench project, not a certified safety system.
+Hardware-in-the-loop (HIL) testbench for safety algorithms on an STM32. A Simulink model of a real actuator runs as generated code on one STM32 and answers on CAN like the actuator; a second STM32 runs the safety algorithms under test against it. The real actuator, an RMD-L-7015 (MC200 driver), sits on the same CAN line for characterization: its measurements parameterize the model, and the same tests can be run against the real and the emulated actuator. A PC on the bus orchestrates the tests and collects the data. The model also feeds the [rotary inverted double pendulum](https://github.com/lgitrt/RL-Rotary-Inverted-Double-Pendulum) simulation.
+
+## Setup
+
+```mermaid
+flowchart LR
+    PC["<b>PC</b><br/>pytest test runs<br/>data collection<br/>traceability matrix"]
+    PCAN["PEAK PCAN-USB"]
+    BUS{{"<b>CAN bus</b><br/>1 Mbit/s"}}
+    PLANT["<b>STM32 #1: plant emulator</b><br/>Simulink actuator model<br/>as generated code<br/>replies like the actuator"]
+    SAFE["<b>STM32 #2: device under test</b><br/>safety algorithms<br/>(position control, fault handling)"]
+    ACT["<b>RMD-L-7015 actuator</b><br/>characterization:<br/>measured model parameters"]
+    PSU["20 V supply"]
+
+    PC -- USB --> PCAN
+    PCAN <--> BUS
+    PLANT <--> BUS
+    SAFE <--> BUS
+    ACT <--> BUS
+    PSU -- power --> ACT
+
+    classDef done fill:#e8f1fb,stroke:#1f5fa8,color:#111;
+    classDef planned fill:#fff,stroke:#777,stroke-dasharray:5 4,color:#111;
+    class PC,PCAN,ACT,PSU done;
+    class PLANT,SAFE planned;
+```
+
+Solid blue is built and in use; dashed is the planned HIL part. The SAFE node talks to the real actuator or to the plant emulator on the same bus, so one test suite can run against both and the PC logs everything.
+
+| Part | Status |
+|---|---|
+| PC tools, CAN access, traceability | working |
+| Actuator characterization (friction, cogging, step responses, controller gains) | working |
+| Simulink actuator model, validated against the actuator | working, gaps below |
+| Code generation of the model to STM32 #1 | next |
+| Safety algorithms on STM32 #2 and CI-triggered HIL runs with fault injection | next |
 
 ## Approach
 
@@ -66,7 +101,7 @@ tools/          bench tools and the traceability matrix
 
 ## Safety
 
-Clamp the actuator, keep hands clear, use a current-limited supply with a fuse, and never hot-plug it onto a live laptop adapter (it collapsed under the inrush). With the communication-loss protection off (0xB3 = 0) the motor keeps its last command when commands stop; check with `comm_loss_test.py test` first. IEC 61508 and IEC 61800-5 are learning references, not compliance claims ([standards](requirements/standards.md), [hazards](requirements/hazards.md)).
+The actuator is a commercial black box; this is a bench project, not a certified safety system. Clamp the actuator, keep hands clear, use a current-limited supply with a fuse, and never hot-plug the actuator onto a live supply (the inrush collapses an unlimited one). With the communication-loss protection off (0xB3 = 0) the motor keeps its last command when commands stop; check with `comm_loss_test.py test` first. IEC 61508 and IEC 61800-5 are learning references, not compliance claims ([standards](requirements/standards.md), [hazards](requirements/hazards.md)).
 
 ## Next
 
