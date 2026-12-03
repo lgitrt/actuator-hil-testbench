@@ -1,2 +1,73 @@
-# bldc-foc-verification
-Requirements-driven verification of an STM32 BLDC FOC controller: SIL/PIL tests, fault injection, CI and a generated requirements traceability matrix.
+# Actuator HIL testbench
+
+Automated, requirements-traced testing of an RMD-L-7015 actuator (MC200 driver) over CAN, and a Simulink model of it whose parameters are measured on the bench. The model is meant to drive the simulation of the [rotary inverted double pendulum](https://github.com/lgitrt/RL-Rotary-Inverted-Double-Pendulum). The actuator is a commercial black box: this is a bench project, not a certified safety system.
+
+## Approach
+
+1. **Requirements and evidence.** Requirements, hazards and standards notes live in [requirements/](requirements). Tests carry `@pytest.mark.req("ID")`, and [trace_matrix.py](tools/trace_matrix.py) turns the JUnit result into a requirement → test → result table with `NO TEST` gaps.
+2. **Safe CAN access.** [rmd_can.py](tools/rmd_can.py) implements the protocol and a read-only CLI. [rmd_session.py](tools/rmd_session.py) holds the shared safety limits and the command stream; the motor drops commands closer than 3 ms, so it sends one command per 3 ms slot. All tools are unit tested against virtual CAN buses.
+3. **Characterize.** [friction_test.py](tools/friction_test.py) measures Coulomb and viscous friction from speed sweeps and the cogging torque from slow sweeps; [step_test.py](tools/step_test.py) records step responses in current, speed and position mode; [comm_loss_test.py](tools/comm_loss_test.py) checks what the motor does when commands stop.
+4. **Model.** [actuator_model.slx](simulation/actuator_model.slx) is a dq-frame PMSM with the driver's cascade (current PI, speed PI, position planner and PID) and two modes like the driver's commands: current (0xA1) and position-speed (0xA4, or 0xA2 without a position command). Every parameter has a source tag in [actuator_params.m](simulation/actuator_params.m): datasheet, derived, measured, fitted or placeholder. The motor's own controller gains are read with `rmd_can.py params`.
+5. **Validate.** `compare_with_hardware.m` replays each recorded step test in the model and plots both.
+
+## Results
+
+Friction is linear up to 2250 °/s (Coulomb 0.18 A, viscous 4.3e-5 A per °/s of telemetry iq). The torque ripple with 14 periods per revolution (±0.3 A) explains why the breakaway current from rest depends on the shaft position.
+
+<p>
+<img src="docs/figures/friction_curve.png" width="49%" alt="Friction curve">
+<img src="docs/figures/cogging.png" width="49%" alt="Cogging torque">
+</p>
+
+Hardware (black) against simulation (blue) for the same commands, [current](docs/figures/compare_current.png), [speed](docs/figures/compare_speed.png) and [position](docs/figures/compare_position.png) mode:
+
+<p>
+<img src="docs/figures/compare_current.png" width="32%" alt="Current mode">
+<img src="docs/figures/compare_speed.png" width="32%" alt="Speed mode">
+<img src="docs/figures/compare_position.png" width="32%" alt="Position mode">
+</p>
+
+RMS error as a fraction of the measured range:
+
+| Mode | iq | speed | angle |
+|---|---|---|---|
+| current | 0.04 | 0.05 | 0.22 |
+| speed | 0.15 | 0.03 | 0.01 |
+| position | 0.17 | 0.04 | 0.01 |
+
+Known gaps: in position mode the simulation hunts at standstill while the real motor holds still (the iq errors); static friction near the detent edges is too high; the speed-loop gain unit is uncertain by a factor of 2 (`speed_gain_scale`, fitted); Kt itself is not measured, so absolute torques in N·m are uncertain.
+
+## Usage
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m pytest -q                       # no hardware needed
+python tools/step_test.py all --release-brake   # bench: motor clamped, free shaft, current-limited 12-24 V supply
+```
+
+```matlab
+addpath simulation
+compare_with_hardware                     % writes docs/figures/compare_<mode>.png
+```
+
+Bench: PEAK PCAN-USB, 1 Mbit/s, motor ID 1. Motion tools ask for confirmation, abort on over-speed, over-current, over-temperature or a missing reply, and always shut the motor down. `--dry-run` shows the plan only.
+
+## Layout
+
+```text
+data_sheets/    datasheet, manuals and protocol of the actuator; parked STM32 documents
+docs/figures/   plots of the bench results and of the comparison
+measurements/   essential raw data: friction sweeps, cogging, step responses
+requirements/   requirements, hazard log, standards register
+simulation/     Simulink model, parameters, comparison script
+tests/          pytest tests (unit/ on virtual CAN buses, sil/ traceability demo)
+tools/          bench tools and the traceability matrix
+```
+
+## Safety
+
+Clamp the actuator, keep hands clear, use a current-limited supply with a fuse, and never hot-plug it onto a live laptop adapter (it collapsed under the inrush). With the communication-loss protection off (0xB3 = 0) the motor keeps its last command when commands stop; check with `comm_loss_test.py test` first. IEC 61508 and IEC 61800-5 are learning references, not compliance claims ([standards](requirements/standards.md), [hazards](requirements/hazards.md)).
+
+## Next
+
+Remove the standstill hunting, resolve the speed-loop gain unit, then use the model to drive the pendulum simulation and run a CI-triggered hardware test with fault injection.

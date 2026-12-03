@@ -1,0 +1,250 @@
+"""Communication-loss protection of the RMD actuator (protocol command 0xB3).
+
+`set` writes the protection time. The manual says it is stored in ROM (it survives a power cycle),
+that 0 disables the protection, and that the motor then keeps executing its last command when the
+communication stops. There is no command to read the value back.
+
+`test` finds out what the motor really does: it spins the free shaft slowly with the speed command
+(0xA2), then stops sending anything for a gap. Afterwards it reads the shaft angle. If the motor kept
+running, the shaft advanced by speed * gap; if the protection fired it advanced by only about
+speed * (protection time). It also reports whether the motor accepts commands again afterwards.
+
+Safety: the motor must be clamped with a free shaft. The speed and the gap are limited, and the tool
+always sends the shutdown command (0x80) at the end.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import rmd_can
+from rmd_session import (
+    COMMAND_PERIOD_S,
+    CYCLE_PERIOD_S,
+    TRACE_FIELDS,
+    Limits,
+    Stream,
+    TestAbort,
+    check_status,
+    lock_brake,
+    release_brake,
+    shutdown,
+    wait_for_reply,
+    write_rows,
+)
+
+MAX_SPEED_DPS = 300.0
+MAX_GAP_S = 10.0
+MIN_TIMEOUT_MS = 20  # a few command periods of 3 ms, otherwise normal jitter trips it
+MAX_TIMEOUT_MS = 60_000
+
+
+@dataclass(frozen=True)
+class GapResult:
+    speed_dps: float
+    elapsed_s: float  # last angle reply before the gap to the first angle reply after it
+    displacement_deg: float
+    answered: bool  # the motor answered after the gap
+    brake_released_after: bool | None
+    resumed: bool | None  # the motor followed a new speed command after the gap
+
+
+def run_on_s(result: GapResult) -> float:
+    """Time the shaft kept moving at the commanded speed after the last command."""
+    return abs(result.displacement_deg) / abs(result.speed_dps)
+
+
+def interpret(result: GapResult) -> str:
+    if not result.answered:
+        return "the motor did not answer after the gap (a restart or power cycle may be needed)"
+    run = run_on_s(result)
+    if run >= 0.8 * result.elapsed_s:
+        return (
+            f"NO PROTECTION: the shaft kept moving for the whole {result.elapsed_s:.2f} s without commands "
+            f"(moved {result.displacement_deg:.0f} deg, {run:.2f} s at {result.speed_dps:.0f} deg/s)"
+        )
+    return (
+        f"PROTECTION FIRED: the shaft moved {result.displacement_deg:.1f} deg, i.e. it stopped about {run:.2f} s "
+        f"after the last command ({result.elapsed_s:.2f} s without commands)"
+    )
+
+
+def run_gap_test(
+    bus: Any,
+    motor_id: int,
+    speed_dps: float,
+    gap_s: float,
+    limits: Limits,
+    rows: list[dict[str, Any]],
+    run_s: float = 1.5,
+    resume_s: float = 0.6,
+) -> GapResult:
+    if not 0 < abs(speed_dps) <= MAX_SPEED_DPS:
+        raise ValueError(f"speed must be within 0..{MAX_SPEED_DPS:g} deg/s")
+    if not 0 < gap_s <= MAX_GAP_S:
+        raise ValueError(f"gap must be within 0..{MAX_GAP_S:g} s")
+    stream = Stream(bus, motor_id, limits, rows, 0, 1 if speed_dps > 0 else -1)
+    stream.mode = "speed"
+    stream.run_phase("run", run_s, lambda t: speed_dps, CYCLE_PERIOD_S)
+    time.sleep(0.02)
+    stream.poll()  # collect the replies to the last requests so they are not mistaken for replies after the gap
+    if abs(stream.speed_dps) < 0.8 * abs(speed_dps) or not stream.fine_angles:
+        raise TestAbort(f"the motor did not reach {speed_dps:g} deg/s (speed {stream.speed_dps} deg/s)")
+    angle_before = stream.fine_angles[-1]
+    last_angle_row = next(r for r in reversed(rows) if r["kind"] == "angle")
+    t_before = stream.t0 + last_angle_row["t_s"]
+
+    stream.phase = "gap"
+    time.sleep(gap_s)
+
+    stream.phase = "after"
+    stream.last_reply = time.perf_counter()
+    angle_after = None
+    for _ in range(5):
+        known = len(stream.fine_angles)
+        stream.request_angle()
+        deadline = time.perf_counter() + 0.1
+        while time.perf_counter() < deadline and len(stream.fine_angles) == known:
+            stream.poll()
+        if len(stream.fine_angles) > known:
+            angle_after, t_after = stream.fine_angles[-1], time.perf_counter()
+            break
+    if angle_after is None:
+        return GapResult(speed_dps, gap_s, 0.0, False, None, None)
+
+    time.sleep(COMMAND_PERIOD_S)  # the motor drops a command that follows another within about 3 ms
+    status = rmd_can.query(bus, motor_id, rmd_can.CMD_READ_STATUS1, timeout_s=0.2)
+    brake_released = status.brake_released if isinstance(status, rmd_can.Status1) else None
+    stream.phase = "resume"
+    stream.last_reply = time.perf_counter()
+    try:
+        stream.run_phase("resume", resume_s, lambda t: speed_dps, CYCLE_PERIOD_S)
+        resumed = abs(stream.speed_dps) >= 0.8 * abs(speed_dps)
+    except TestAbort:
+        resumed = False
+    return GapResult(speed_dps, t_after - t_before, angle_after - angle_before, True, brake_released, resumed)
+
+
+def set_comm_timeout(bus: Any, motor_id: int, timeout_ms: int) -> bytes | None:
+    """Write the protection time (ROM). Returns the reply payload, or None if the motor did not answer."""
+    if timeout_ms != 0 and not MIN_TIMEOUT_MS <= timeout_ms <= MAX_TIMEOUT_MS:
+        raise ValueError(f"timeout must be 0 (off) or {MIN_TIMEOUT_MS}..{MAX_TIMEOUT_MS} ms")
+    rmd_can.send_frame(bus, rmd_can.comm_timeout_command(motor_id, timeout_ms))
+    reply = wait_for_reply(bus, motor_id, rmd_can.CMD_COMM_TIMEOUT, 0.5)
+    return reply.payload if isinstance(reply, rmd_can.Echo) else None
+
+
+def _open(args: argparse.Namespace) -> Any:
+    return rmd_can.open_bus(args.interface, args.channel, args.bitrate)
+
+
+def cmd_set(args: argparse.Namespace) -> int:
+    if args.ms != 0 and not MIN_TIMEOUT_MS <= args.ms <= MAX_TIMEOUT_MS:
+        print(f"timeout must be 0 (off) or {MIN_TIMEOUT_MS}..{MAX_TIMEOUT_MS} ms")
+        return 1
+    state = "OFF (the motor keeps its last command when the communication stops)" if args.ms == 0 else f"{args.ms} ms"
+    print(f"Plan: set the communication-loss protection to {state}")
+    if args.dry_run:
+        return 0
+    if not args.yes and input("This writes to the motor's ROM and cannot be read back. Continue? [y/N] ").lower() != "y":
+        print("Aborted.")
+        return 1
+    bus = _open(args)
+    try:
+        print(f"Status: {check_status(bus, args.id, Limits())}")
+        payload = set_comm_timeout(bus, args.id, args.ms)
+    except TestAbort as exc:
+        print(f"ABORTED: {exc}")
+        return 2
+    finally:
+        bus.shutdown()
+    if payload is None:
+        print("The motor did not acknowledge the command; the value may not be stored.")
+        return 2
+    print(f"Acknowledged (reply {payload.hex(' ')}). Check it with: python tools/comm_loss_test.py test")
+    return 0
+
+
+def cmd_test(args: argparse.Namespace) -> int:
+    limits = Limits(max_speed_dps=2 * abs(args.speed) + 50.0)
+    stem = args.output_prefix or Path("measurements") / f"comm_loss_{datetime.now():%Y%m%d_%H%M%S}"
+    print(
+        f"Plan: spin at {args.speed:g} deg/s, send nothing for {args.gap_s:g} s, read the angle, "
+        f"then try to resume; output {stem}_trace.csv"
+    )
+    if args.dry_run:
+        return 0
+    if not args.yes and input("Is the motor clamped with a free shaft, hands clear, and nothing else on the bus? [y/N] ").lower() != "y":
+        print("Aborted.")
+        return 1
+    bus = _open(args)
+    rows: list[dict[str, Any]] = []
+    released_brake = False
+    return_code = 0
+    try:
+        status = check_status(bus, args.id, limits)
+        print(f"Status: {status}")
+        if not status.brake_released:
+            if not args.release_brake:
+                print("Brake is locked. Run again with --release-brake if this motor needs it (protocol 0x77).")
+                return 1
+            released_brake = True
+            release_brake(bus, args.id, limits)
+        result = run_gap_test(bus, args.id, args.speed, args.gap_s, limits, rows)
+        print(interpret(result))
+        print(f"brake released after the gap: {result.brake_released_after}; accepted new speed commands: {result.resumed}")
+    except TestAbort as exc:
+        print(f"ABORTED: {exc}")
+        return_code = 2
+    except KeyboardInterrupt:
+        print("Interrupted; motor shut down.")
+        return_code = 2
+    finally:
+        shutdown(bus, args.id)
+        if released_brake:
+            lock_brake(bus, args.id)
+        bus.shutdown()
+        if rows:
+            write_rows(Path(f"{stem}_trace.csv"), TRACE_FIELDS, rows)
+            print(f"Wrote {stem}_trace.csv")
+    return return_code
+
+
+def _add_bus_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--interface", default="pcan")
+    parser.add_argument("--channel", default="PCAN_USBBUS1")
+    parser.add_argument("--bitrate", type=int, default=1_000_000)
+    parser.add_argument("--id", type=int, default=1)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--yes", action="store_true")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    setter = sub.add_parser("set", help="write the protection time in ms (0 = off), stored in ROM")
+    _add_bus_arguments(setter)
+    setter.add_argument("--ms", type=int, required=True)
+    setter.set_defaults(func=cmd_set)
+
+    test = sub.add_parser("test", help="spin the shaft, stop all commands for a gap and see what the motor does")
+    _add_bus_arguments(test)
+    test.add_argument("--speed", type=float, default=90.0, help=f"deg/s, at most {MAX_SPEED_DPS:g}")
+    test.add_argument("--gap-s", type=float, default=3.0, help=f"seconds without any command, at most {MAX_GAP_S:g}")
+    test.add_argument("--release-brake", action="store_true")
+    test.add_argument("--output-prefix", type=Path, help="default: measurements/comm_loss_<time>")
+    test.set_defaults(func=cmd_test)
+
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

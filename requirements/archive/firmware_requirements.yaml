@@ -1,0 +1,110 @@
+- id: FW-SAF-001
+  title: Safe state definition
+  text: >
+    The safe state shall be defined as all six gate drive outputs
+    inactive, with the fault latched until an explicit reset command.
+  verification: test (PIL, bench)
+  safety_relevant: true
+  status: draft
+
+- id: FW-SAF-002
+  title: Overcurrent reaction
+  text: >
+    If any phase current exceeds TBD A, the firmware shall enter
+    the safe state within TBD us.
+  verification: test (PIL, fault injection)
+  safety_relevant: true
+  status: draft
+
+- id: FW-SAF-003
+  title: Bus overvoltage reaction
+  text: >
+    If the bus voltage exceeds TBD V for more than TBD ms, the
+    firmware shall enter the safe state.
+  verification: test (PIL, fault injection)
+  safety_relevant: true
+  status: draft
+
+- id: FW-SAF-004
+  title: Bus undervoltage reaction
+  text: >
+    If the bus voltage falls below TBD V for more than TBD ms,
+    the firmware shall enter the safe state.
+  verification: test (PIL, fault injection)
+  safety_relevant: true
+  status: draft
+
+- id: FW-SAF-005
+  title: Position sensor loss
+  text: >
+    If no valid position update is received for N consecutive
+    control cycles (N = TBD), the firmware shall enter the safe state.
+  verification: test (PIL, fault injection)
+  safety_relevant: true
+  status: draft
+
+- id: FW-SAF-006
+  title: Watchdog
+  text: >
+    If the control loop does not service the watchdog within
+    TBD ms, the MCU shall reset, and all gate outputs shall be
+    inactive during and after reset until the firmware re-enables them.
+  verification: test (bench)
+  safety_relevant: true
+  status: draft
+
+- id: FW-SAF-007
+  title: Command timeout
+  text: >
+    If no valid CAN command is received for TBD ms, the firmware
+    shall enter the safe state.
+  verification: test (PIL, fault injection)
+  safety_relevant: true
+  status: draft
+
+- id: FW-SAF-008
+  title: Fault latching
+  text: >
+    After a safety reaction, the firmware shall remain in the
+    safe state until an explicit reset command is received, and
+    shall reject motion commands in the meantime.
+  verification: test (PIL)
+  safety_relevant: true
+  status: draft
+
+- id: FW-CTL-001
+  title: Control loop timing
+  text: >
+    The current control loop shall execute at TBD kHz, with worst-case
+    ISR execution time below TBD us.
+  verification: test (target, cycle counter)
+  safety_relevant: false
+  status: draft
+
+- id: FW-CTL-002
+  title: Current step response
+  text: >
+    For a TBD A q-axis current step at nominal bus voltage, the
+    current shall settle within TBD ms with less than TBD% overshoot.
+  verification: test (PIL, bench)
+  safety_relevant: false
+  status: draft
+
+- id: FW-CTL-003
+  title: Speed tracking
+  text: >
+    For a TBD rpm speed step command, the speed shall settle within
+    TBD ms with a steady-state error below TBD rpm.
+  verification: test (PIL, bench)
+  safety_relevant: false
+  status: draft
+
+- id: FW-COM-001
+  title: CAN command validation
+  text: >
+    The firmware shall reject CAN commands that are out of range,
+    that have an invalid length, or that fail the counter or
+    checksum check, and shall report the rejection.
+  verification: test (PIL, fault injection)
+  safety_relevant: true
+  status: draft

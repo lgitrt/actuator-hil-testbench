@@ -1,0 +1,9 @@
+.pytest_cache/
+__pycache__/
+*.py[cod]
+junit.xml
+matrix.md
+slprj/
+*.slxc
+*.autosave
+*.asv
