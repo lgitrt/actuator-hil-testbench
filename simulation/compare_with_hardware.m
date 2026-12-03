@@ -19,6 +19,7 @@ function [results, all_signals] = compare_with_hardware(modes, options)
 
 arguments
     modes (1,:) string = ["current" "speed" "position"]
+    options.folder (1,1) string = ""             % folder with step_<mode>.csv; default measurements/
     options.supply_V (1,1) double = 20.4          % bench supply voltage of the measurements
     options.command_delay_s (1,1) double = NaN    % shift of the commands; default the CAN round trip of actuator_params, because the telemetry is stamped when the host receives it
     options.driver (1,1) struct = struct()        % overrides of actuator.driver fields, e.g. driver=struct('position_ki_radps_per_rad_s', 400)
@@ -30,6 +31,10 @@ end
 
 root = fileparts(fileparts(mfilename('fullpath')));
 addpath(fullfile(root, 'simulation', 'rt'));
+folder = options.folder;
+if folder == ""
+    folder = fullfile(root, 'measurements');
+end
 actuator = actuator_params();
 for field = string(fieldnames(options.driver))'
     actuator.driver.(field) = options.driver.(field);
@@ -45,34 +50,15 @@ mode_number = dictionary(["current" "speed" "position"], [0 1 1]);
 summary = table();
 
 for mode = modes
-    data = readtable(fullfile(root, 'measurements', "step_" + mode + ".csv"), 'TextType', 'string');
-    kind = data.kind;
-    cmd = data(kind == "cmd", :);
-    reply = data(kind == "reply", :);
-    angle = data(kind == "angle", :);
-    start = data(kind == "start", :);
-    if isempty(start)
-        warning('compare_with_hardware:noStart', 'step_%s.csv has no start angle (rerun tools/step_test.py); the cogging phase is wrong.', mode);
-        actuator.mechanical.theta0_rad = 0;
-    else
-        actuator.mechanical.theta0_rad = deg2rad(start.angle_deg(1));
-    end
-    t_end = max(data.t_s) + 0.05;
-
-    t = (0:1e-4:t_end)';
-    setpoint = interp1(cmd.t_s + command_delay_s, cmd.setpoint, t, 'previous', 'extrap');
-    setpoint(isnan(setpoint)) = cmd.setpoint(1);
-    zero = zeros(size(t));
-    inputs = struct('theta_ref', zero, 'omega_ref', zero, 'torque_ref', zero, 'position_command', zero);
-    switch mode
-        case "current"
-            inputs.torque_ref = setpoint * actuator.driver.host_current_scale * actuator.electrical.Kt_dq_Nm_per_A;
-        case "speed"
-            inputs.omega_ref = deg2rad(setpoint);
-        case "position"
-            inputs.theta_ref = deg2rad(setpoint);
-            inputs.position_command = ones(size(t));
-    end
+    d = load_step(mode, folder, command_delay_s, actuator);
+    cmd = d.cmd;
+    reply = d.reply;
+    angle = d.angle;
+    actuator.mechanical.theta0_rad = d.theta0_rad;
+    t_end = d.t_end;
+    t = d.t;
+    setpoint = d.setpoint;
+    inputs = d.inputs;
 
     in = Simulink.SimulationInput('actuator_model');
     in = in.setVariable('actuator', actuator);
@@ -83,7 +69,7 @@ for mode = modes
     in = in.setVariable('torque_ref_ts', timeseries(inputs.torque_ref, t));
     in = in.setVariable('position_command_ts', timeseries(inputs.position_command, t));
     in = in.setVariable('V_dc_ts', timeseries(options.supply_V * ones(size(t)), t));
-    in = in.setVariable('load_torque_ts', timeseries(zero, t));
+    in = in.setVariable('load_torque_ts', timeseries(zeros(size(t)), t));
     out = sim(in);
 
     sim_iq = out.logsout.getElement('iq_sim').Values;
@@ -98,7 +84,7 @@ for mode = modes
         'speed', struct('t', reply.t_s, 'hw', reply.speed_dps, 'sim', speed_sim, 'label', 'speed [deg/s]'), ...
         'angle', struct('t', angle.t_s, 'hw', angle.angle_deg, 'sim', angle_sim, 'label', 'angle [deg]'));
     if options.reduced
-        [iq_red, speed_red, angle_red] = run_reduced(actuator, mode, inputs, t, options.supply_V, reply.t_s, angle.t_s);
+        [iq_red, speed_red, angle_red] = rt_simulate(actuator, d, options.supply_V, reply.t_s, angle.t_s);
         signals.iq.red = iq_red;
         signals.speed.red = speed_red;
         signals.angle.red = angle_red;
@@ -121,7 +107,12 @@ for mode = modes
 
     all_signals.(mode) = signals;
     if options.plot
-        plot_mode(mode, setpoint, t, signals, root, options.save);
+        tag = "";
+        if options.folder ~= ""
+            [~, tag] = fileparts(options.folder);
+            tag = "_" + tag;   % keep plots of other data sets apart from the published ones
+        end
+        plot_mode(mode, setpoint, t, signals, root, options.save, tag);
     end
 end
 if options.plot
@@ -130,32 +121,7 @@ end
 results = summary;
 end
 
-function [iq, speed, angle] = run_reduced(actuator, mode, inputs, t, vdc, t_reply, t_angle)
-% Run the reduced real-time model (simulation/rt) on the same commands and return its telemetry.
-P = rt_params(actuator);
-S = rt_state(0);
-n = floor(t(end) / P.Ts);
-tr = (0:n-1)' * P.Ts;
-theta_ref = interp1(t, inputs.theta_ref, tr, 'previous', 'extrap');
-omega_ref = interp1(t, inputs.omega_ref, tr, 'previous', 'extrap');
-iq_cmd = interp1(t, inputs.torque_ref, tr, 'previous', 'extrap') / P.Kt;
-pos_valid = interp1(t, inputs.position_command, tr, 'previous', 'extrap');
-u = struct('mode', double(mode ~= "current"), 'pos_valid', 0, 'theta_ref', 0, 'omega_ref', 0, 'iq_cmd', 0, 'vdc', vdc, 'load', 0);
-log = zeros(n, 3);
-for k = 1:n
-    u.pos_valid = pos_valid(k);
-    u.theta_ref = theta_ref(k);
-    u.omega_ref = omega_ref(k);
-    u.iq_cmd = iq_cmd(k);
-    [S, y] = actuator_rt_step(S, u, P);
-    log(k, :) = [y.iq, y.omega_f, y.theta];
-end
-iq = interp1(tr, log(:, 1), t_reply);
-speed = rad2deg(interp1(tr, log(:, 2), t_reply));
-angle = rad2deg(interp1(tr, log(:, 3), t_angle));
-end
-
-function plot_mode(mode, setpoint, t, signals, root, do_save)
+function plot_mode(mode, setpoint, t, signals, root, do_save, tag)
 % Three stacked panels; the main signal of the mode comes first and shows the command (same unit).
 order = struct('current', ["iq" "speed" "angle"], 'speed', ["speed" "iq" "angle"], 'position', ["angle" "speed" "iq"]);
 units = struct('current', 'current command [A]', 'speed', 'speed command [deg/s]', 'position', 'position command [deg]');
@@ -193,6 +159,6 @@ if do_save
     if ~isfolder(folder)
         mkdir(folder);
     end
-    exportgraphics(fig, fullfile(folder, "compare_" + mode + suffix + ".png"), 'Resolution', 200);
+    exportgraphics(fig, fullfile(folder, "compare_" + mode + suffix + tag + ".png"), 'Resolution', 200);
 end
 end

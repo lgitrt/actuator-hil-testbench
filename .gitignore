@@ -8,3 +8,5 @@ slprj/
 *.autosave
 *.asv
 simulation/rt/build/
+simulation/rt/build_mex/
+*.mexw64
