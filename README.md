@@ -72,7 +72,7 @@ RMS error as a fraction of the measured range, on the recordings used for tuning
 | speed | 0.15 / 0.11 | 0.03 / 0.03 | 0.01 / 0.01 |
 | position | 0.15 / 0.18 | 0.02 / 0.02 | 0.003 / 0.002 |
 
-`fit_model.m` fits parameters to the recordings and scores them on the separate ones. Only the rotor inertia was kept: fitting it alone gave almost the whole gain and held up on the new data, while fitting ten parameters gave little more and pushed several to their bounds. The loop gains are already at their optimum, so what is left is model structure.
+`fit_model.m` fits parameters to the recordings and scores them on the separate ones. Only the rotor inertia was kept: fitting it alone gave almost the whole gain and held up on the new data, while fitting ten parameters gave little more and pushed several to their bounds. The loop gains are already at their optimum. A presliding (LuGre) friction model fitted the tuning recordings better (cost 0.030 to 0.019) but made the validation worse (0.041 to 0.07), so it was not kept. What is left is model structure and data, mainly the position-dependent cogging torque.
 
 Known gaps: after a current pulse the real shaft springs back into the detent while the simulated shaft sticks where it stops (friction without presliding); the position-hold current in the simulation shows a slow stick-slip sawtooth that the hardware does not (the iq errors); the speed-loop gain unit is uncertain by a factor of 2 (`speed_gain_scale`) and the position integral gain by a factor of 10 (`position_ki_scale`); Kt itself is not measured, so absolute torques in N·m are uncertain.
 
