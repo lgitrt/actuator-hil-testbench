@@ -41,6 +41,8 @@ from rmd_session import (
 
 MAX_SPEED_DPS = 300.0
 MAX_GAP_S = 10.0
+WAKE_S = 0.2  # read-only requests after the gap, before reading the angle and status 1
+MAX_TRAVEL_DEG = 340.0  # largest travel the test may see; the reported angle can be shifted by 360 deg after a protection event
 MIN_TIMEOUT_MS = 20  # a few command periods of 3 ms, otherwise normal jitter trips it
 MAX_TIMEOUT_MS = 60_000
 
@@ -48,11 +50,22 @@ MAX_TIMEOUT_MS = 60_000
 @dataclass(frozen=True)
 class GapResult:
     speed_dps: float
-    elapsed_s: float  # last angle reply before the gap to the first angle reply after it
+    elapsed_s: float  # last angle reply before the gap to the angle read after it
     displacement_deg: float
     answered: bool  # the motor answered after the gap
     brake_released_after: bool | None
     resumed: bool | None  # the motor followed a new speed command after the gap
+    speed_after_dps: float | None = None  # speed once the motor was receiving read requests again
+
+
+def forward_displacement_deg(raw_deg: float, speed_dps: float) -> float:
+    """Displacement in the direction of the commanded speed, modulo one turn.
+
+    After a protection event the motor reports the multi-turn angle shifted by a whole turn, so the raw
+    difference is only trustworthy modulo 360 deg. run_gap_test limits the travel to less than a turn.
+    """
+    sign = 1.0 if speed_dps > 0 else -1.0
+    return sign * ((sign * raw_deg) % 360.0)
 
 
 def run_on_s(result: GapResult) -> float:
@@ -65,14 +78,18 @@ def interpret(result: GapResult) -> str:
         return "the motor did not answer after the gap (a restart or power cycle may be needed)"
     run = run_on_s(result)
     if run >= 0.8 * result.elapsed_s:
-        return (
+        text = (
             f"NO PROTECTION: the shaft kept moving for the whole {result.elapsed_s:.2f} s without commands "
             f"(moved {result.displacement_deg:.0f} deg, {run:.2f} s at {result.speed_dps:.0f} deg/s)"
         )
-    return (
-        f"PROTECTION FIRED: the shaft moved {result.displacement_deg:.1f} deg, i.e. it stopped about {run:.2f} s "
-        f"after the last command ({result.elapsed_s:.2f} s without commands)"
-    )
+    else:
+        text = (
+            f"PROTECTION FIRED: the shaft moved {result.displacement_deg:.1f} deg, i.e. it stopped about {run:.2f} s "
+            f"after the last command ({result.elapsed_s:.2f} s without commands)"
+        )
+    if result.speed_after_dps is not None and abs(result.speed_after_dps) > 0.2 * abs(result.speed_dps) and run < 0.8 * result.elapsed_s:
+        text += f"; the motor resumed {result.speed_after_dps:.0f} deg/s by itself when read requests returned"
+    return text
 
 
 def run_gap_test(
@@ -89,6 +106,8 @@ def run_gap_test(
         raise ValueError(f"speed must be within 0..{MAX_SPEED_DPS:g} deg/s")
     if not 0 < gap_s <= MAX_GAP_S:
         raise ValueError(f"gap must be within 0..{MAX_GAP_S:g} s")
+    if abs(speed_dps) * (gap_s + 2 * WAKE_S) > MAX_TRAVEL_DEG:
+        raise ValueError(f"speed * gap would exceed {MAX_TRAVEL_DEG:g} deg, which the one-turn angle wrap cannot resolve")
     stream = Stream(bus, motor_id, limits, rows, 0, 1 if speed_dps > 0 else -1)
     stream.mode = "speed"
     stream.run_phase("run", run_s, lambda t: speed_dps, CYCLE_PERIOD_S)
@@ -105,22 +124,28 @@ def run_gap_test(
 
     stream.phase = "after"
     stream.last_reply = time.perf_counter()
-    angle_after = None
-    for _ in range(5):
-        known = len(stream.fine_angles)
-        stream.request_angle()
-        deadline = time.perf_counter() + 0.1
-        while time.perf_counter() < deadline and len(stream.fine_angles) == known:
-            stream.poll()
-        if len(stream.fine_angles) > known:
-            angle_after, t_after = stream.fine_angles[-1], time.perf_counter()
-            break
-    if angle_after is None:
+    # A motor in the protected state answers with zeroed angle and status 1. Read-only requests wake it up;
+    # their speed shows whether it resumes the old speed command by itself when communication returns.
+    awake = None
+    end = time.perf_counter() + WAKE_S
+    while time.perf_counter() < end:
+        reply = rmd_can.query(bus, motor_id, rmd_can.CMD_READ_STATUS2, timeout_s=0.02)
+        awake = reply if isinstance(reply, rmd_can.Status2) else awake
+        time.sleep(0.01)
+    if awake is None:
         return GapResult(speed_dps, gap_s, 0.0, False, None, None)
-
+    speed_after = float(awake.speed_dps)
     time.sleep(COMMAND_PERIOD_S)  # the motor drops a command that follows another within about 3 ms
+    angle_reply = rmd_can.query(bus, motor_id, rmd_can.CMD_READ_ANGLE, timeout_s=0.1)
+    t_after = time.perf_counter()
+    if not isinstance(angle_reply, float):
+        return GapResult(speed_dps, gap_s, 0.0, False, None, None)
+    angle_after = angle_reply
+    displacement = forward_displacement_deg(angle_after - angle_before, speed_dps)
+    time.sleep(COMMAND_PERIOD_S)
     status = rmd_can.query(bus, motor_id, rmd_can.CMD_READ_STATUS1, timeout_s=0.2)
     brake_released = status.brake_released if isinstance(status, rmd_can.Status1) else None
+    time.sleep(COMMAND_PERIOD_S)
     stream.phase = "resume"
     stream.last_reply = time.perf_counter()
     try:
@@ -128,7 +153,9 @@ def run_gap_test(
         resumed = abs(stream.speed_dps) >= 0.8 * abs(speed_dps)
     except TestAbort:
         resumed = False
-    return GapResult(speed_dps, t_after - t_before, angle_after - angle_before, True, brake_released, resumed)
+    return GapResult(
+        speed_dps, t_after - t_before, displacement, True, brake_released, resumed, speed_after
+    )
 
 
 def set_comm_timeout(bus: Any, motor_id: int, timeout_ms: int) -> bytes | None:
@@ -157,7 +184,7 @@ def cmd_set(args: argparse.Namespace) -> int:
         return 1
     bus = _open(args)
     try:
-        print(f"Status: {check_status(bus, args.id, Limits())}")
+        print(f"Status: {check_status(bus, args.id, Limits(), warmup_s=1.0)}")
         payload = set_comm_timeout(bus, args.id, args.ms)
     except TestAbort as exc:
         print(f"ABORTED: {exc}")
@@ -188,7 +215,7 @@ def cmd_test(args: argparse.Namespace) -> int:
     released_brake = False
     return_code = 0
     try:
-        status = check_status(bus, args.id, limits)
+        status = check_status(bus, args.id, limits, warmup_s=1.0)
         print(f"Status: {status}")
         if not status.brake_released:
             if not args.release_brake:

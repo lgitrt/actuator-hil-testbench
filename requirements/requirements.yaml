@@ -58,6 +58,14 @@
     interval is exceeded. Both behaviours shall be verified on the
     bench, including what the output does after the cut-off (the
     wording is ambiguous), and the observed behaviour shall be recorded.
+    Bench result (spin at 90 deg/s, 3 s without commands, tools/comm_loss_test.py):
+    with 0 the shaft kept moving (272 deg, measurements/comm_loss_protection_off.csv);
+    with 200 ms it stopped after 21 deg, about 0.23 s after the last command
+    (measurements/comm_loss_protection_200ms.csv). After the cut-off the brake
+    is locked, status 1 and angle replies are zeroed until read requests resume,
+    the reported multi-turn angle can be shifted by one turn, and new commands
+    are accepted again without a reset. Open: whether the motor ever resumes
+    the old command by itself when communication returns.
   source: "Protocol V4.2 section 2.30; hazard HAZ-005"
   verification: test (bench, CAN fault injection)
   safety_relevant: true

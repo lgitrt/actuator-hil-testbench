@@ -80,7 +80,15 @@ def shutdown(bus: Any, motor_id: int) -> bool:
     return acknowledged
 
 
-def check_status(bus: Any, motor_id: int, limits: Limits) -> rmd_can.Status1:
+def check_status(bus: Any, motor_id: int, limits: Limits, warmup_s: float = 0.0) -> rmd_can.Status1:
+    """Read status 1 and check errors, supply and temperature.
+
+    With the communication-loss protection (0xB3) set, a motor that has been quiet for longer than the
+    protection time reports a zeroed status 1 (0 V, 0 C). warmup_s streams read-only requests first so
+    the motor is receiving frames again.
+    """
+    if warmup_s > 0:
+        rmd_can.stream_status(bus, motor_id, warmup_s)
     status = rmd_can.query(bus, motor_id, rmd_can.CMD_READ_STATUS1, timeout_s=0.2)
     if not isinstance(status, rmd_can.Status1):
         raise TestAbort(f"no status reply from motor {motor_id}")

@@ -92,7 +92,7 @@ Bench: PEAK PCAN-USB, 1 Mbit/s, motor ID 1. Motion tools ask for confirmation, a
 ```text
 data_sheets/    datasheet, manuals and protocol of the actuator; parked STM32 documents
 docs/figures/   plots of the bench results and of the comparison
-measurements/   essential raw data: friction sweeps, cogging, step responses
+measurements/   essential raw data: friction sweeps, cogging, step responses, comm-loss traces
 requirements/   requirements, hazard log, standards register
 simulation/     Simulink model, parameters, comparison script
 tests/          pytest tests (unit/ on virtual CAN buses, sil/ traceability demo)
@@ -101,7 +101,7 @@ tools/          bench tools and the traceability matrix
 
 ## Safety
 
-The actuator is a commercial black box; this is a bench project, not a certified safety system. Clamp the actuator, keep hands clear, use a current-limited supply with a fuse, and never hot-plug the actuator onto a live supply (the inrush collapses an unlimited one). With the communication-loss protection off (0xB3 = 0) the motor keeps its last command when commands stop; check with `comm_loss_test.py test` first. IEC 61508 and IEC 61800-5 are learning references, not compliance claims ([standards](requirements/standards.md), [hazards](requirements/hazards.md)).
+The actuator is a commercial black box; this is a bench project, not a certified safety system. Clamp the actuator, keep hands clear, use a current-limited supply with a fuse, and never hot-plug the actuator onto a live supply (the inrush collapses an unlimited one). With the communication-loss protection off (0xB3 = 0, the factory state) the motor keeps its last command when commands stop: it ran 272° in 3 s. With 200 ms set it stops about 0.2 s after the last frame (21° at 90 °/s, [trace](measurements/comm_loss_protection_200ms.csv)), so a controller must send a command or request at least every 200 ms, and must re-reference its position afterwards because the reported angle can be shifted by a turn. IEC 61508 and IEC 61800-5 are learning references, not compliance claims ([standards](requirements/standards.md), [hazards](requirements/hazards.md)).
 
 ## Next
 

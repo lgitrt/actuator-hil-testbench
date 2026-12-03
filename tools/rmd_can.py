@@ -371,6 +371,21 @@ def cmd_listen(args: argparse.Namespace) -> int:
     return 0
 
 
+def stream_status(bus: Any, motor_id: int, seconds: float, period_s: float = 0.02) -> int:
+    """Send read-only status 2 requests at a steady rate for a while; returns the number of replies.
+
+    Keeps the motor receiving frames, which matters when its communication-loss protection (0xB3) is set.
+    """
+    replies = 0
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        started = time.monotonic()
+        if query(bus, motor_id, CMD_READ_STATUS2, timeout_s=period_s) is not None:
+            replies += 1
+        time.sleep(max(0.0, period_s - (time.monotonic() - started)))
+    return replies
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     bus = _open_bus(args, listen_only=False)
     names = {
@@ -380,6 +395,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     }
     failed = False
     try:
+        if args.warmup > 0:
+            print(f"warm-up: {stream_status(bus, args.id, args.warmup)} status replies in {args.warmup:g} s")
         for command, name in names.items():
             reply = query(bus, args.id, command, timeout_s=args.timeout)
             if reply is None:
@@ -452,6 +469,7 @@ def main(argv: list[str] | None = None) -> int:
     status = sub.add_parser("status", help="read status and angle once; does not move the motor")
     status.add_argument("--id", type=int, default=1, help="motor ID 1..32 (default: 1)")
     status.add_argument("--timeout", type=float, default=0.2, help="reply timeout in s")
+    status.add_argument("--warmup", type=float, default=0.0, help="first stream read-only requests for this many seconds (for the 0xB3 protection)")
     status.set_defaults(func=cmd_status)
 
     scan_parser = sub.add_parser("scan", help="read status from IDs 1..32 to find the motor ID; does not move the motor")

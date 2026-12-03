@@ -871,7 +871,7 @@ def cmd_breakaway(args: argparse.Namespace) -> int:
     released_brake = False
     return_code = 0
     try:
-        status = check_status(bus, args.id, limits)
+        status = check_status(bus, args.id, limits, warmup_s=1.0)
         print(f"Status: {status}")
         if not status.brake_released:
             if not args.release_brake:
@@ -936,7 +936,7 @@ def cmd_sweep(args: argparse.Namespace) -> int:
     released_brake = False
     return_code = 0
     try:
-        status = check_status(bus, args.id, limits)
+        status = check_status(bus, args.id, limits, warmup_s=1.0)
         print(f"Status: {status}")
         if not status.brake_released:
             if not args.release_brake:

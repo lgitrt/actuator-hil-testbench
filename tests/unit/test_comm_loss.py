@@ -23,6 +23,7 @@ class ProtectedMotor:
         self.speed_dps = 0.0
         self.angle_deg = 0.0
         self.brake_released = True
+        self.protected = False
         self._last_move = time.perf_counter()
         self._last_frame = self._last_move
         self._last_command = -1.0
@@ -50,17 +51,25 @@ class ProtectedMotor:
                 continue
             self._last_command = msg.timestamp
             now = time.perf_counter()
+            if self.timeout_s is not None and now > self._last_frame + self.timeout_s:
+                self.protected = True  # quiet for longer than the protection time
             self._advance(now)
             self._last_frame = now
             data = bytes(msg.data)
             if data[0] == rmd_can.CMD_SPEED:
                 self.speed_dps = struct.unpack_from("<i", data, 4)[0] / 100
                 self.brake_released = True
+                self.protected = False
                 reply = bytes([rmd_can.CMD_SPEED, 25]) + struct.pack("<hhh", 0, round(self.speed_dps), round(self.angle_deg))
+            elif data[0] == rmd_can.CMD_READ_STATUS2:
+                reply = bytes([rmd_can.CMD_READ_STATUS2, 25]) + struct.pack("<hhh", 0, round(self.speed_dps), round(self.angle_deg))
+                self.protected = False  # continuous communication again
             elif data[0] == rmd_can.CMD_READ_ANGLE:
-                reply = bytes([rmd_can.CMD_READ_ANGLE, 0, 0, 0]) + struct.pack("<i", round(self.angle_deg * 100))
+                angle = 0.0 if self.protected else self.angle_deg  # like the real motor: zeroed while protected
+                reply = bytes([rmd_can.CMD_READ_ANGLE, 0, 0, 0]) + struct.pack("<i", round(angle * 100))
             elif data[0] == rmd_can.CMD_READ_STATUS1:
-                reply = bytes([rmd_can.CMD_READ_STATUS1, 25, 0, int(self.brake_released)]) + struct.pack("<HH", 204, 0)
+                voltage = 0 if self.protected else 204
+                reply = bytes([rmd_can.CMD_READ_STATUS1, 25, 0, int(self.brake_released)]) + struct.pack("<HH", voltage, 0)
             elif data[0] == rmd_can.CMD_COMM_TIMEOUT:
                 ms = struct.unpack_from("<I", data, 4)[0]
                 self.timeout_s = ms / 1000 if ms else None
@@ -117,8 +126,18 @@ def test_set_writes_the_time_and_validates_it() -> None:
         host.shutdown()
 
 
+def test_displacement_is_taken_modulo_one_turn_in_the_commanded_direction() -> None:
+    # Hardware: angle 222.59 before the gap and -120.37 after it; the shaft really moved +17 deg
+    assert comm.forward_displacement_deg(-120.37 - 222.59, 90.0) == pytest.approx(17.04, abs=0.01)
+    assert comm.forward_displacement_deg(272.0, 90.0) == pytest.approx(272.0)
+    assert comm.forward_displacement_deg(-17.0, -90.0) == pytest.approx(-17.0)
+    assert comm.forward_displacement_deg(343.0, -90.0) == pytest.approx(-17.0)
+
+
 def test_test_refuses_unsafe_speed_and_gap() -> None:
     with pytest.raises(ValueError):
         comm.run_gap_test(None, 1, 1000.0, 1.0, Limits(), [])
     with pytest.raises(ValueError):
         comm.run_gap_test(None, 1, 90.0, 60.0, Limits(), [])
+    with pytest.raises(ValueError):
+        comm.run_gap_test(None, 1, 200.0, 5.0, Limits(), [])  # 1000+ deg of travel cannot be resolved

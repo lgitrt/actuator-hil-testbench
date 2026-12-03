@@ -168,6 +168,22 @@ def test_scan_finds_only_the_motor_that_replies() -> None:
         motor.shutdown()
 
 
+def test_stream_status_sends_read_only_requests_at_a_steady_rate() -> None:
+    stop = threading.Event()
+    host = can.Bus(interface="virtual", channel="rmd_stream_test")
+    motor = can.Bus(interface="virtual", channel="rmd_stream_test")
+    thread = threading.Thread(target=_motor_emulator, args=(motor, stop))
+    thread.start()
+    try:
+        replies = rmd_can.stream_status(host, 1, 0.3, period_s=0.02)
+        assert 8 <= replies <= 16
+    finally:
+        stop.set()
+        thread.join()
+        host.shutdown()
+        motor.shutdown()
+
+
 def test_query_over_virtual_bus() -> None:
     channel = "rmd_can_test"
     stop = threading.Event()
