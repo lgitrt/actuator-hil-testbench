@@ -43,16 +43,17 @@ function actuator = actuator_params()
     e.current_sense_noise_A = 0.02;  % [PLACEHOLDER] invented, measure from telemetry at standstill
 
     %% Mechanical
-    % Rotor inertia. Kt/J is fitted to the current-mode step responses with friction and cogging in the model
-    % (simulation/fit_model.m, J alone): 352 rad/s^2 per A of telemetry iq. Fitting only J gave almost the whole
-    % improvement and held up on separate recordings (measurements/validation) with other amplitudes; fitting
-    % ten parameters gave little more and pushed several to their bounds. The earlier 550 (fitted before
-    % cogging and stiction were modelled) and 1100 (short pulses) were too high. J follows from Kt, so the
-    % simulated currents, speeds and angles do not depend on Kt itself, but the torque the actuator exerts
-    % on a load (the pendulum) does. J is 8.5x the datasheet value; the datasheet rotor inertia and the true
-    % Kt are not resolved.
+    % Rotor inertia. Kt/J is fitted to the current-mode step responses, where no loop gain is involved
+    % (simulation/fit_model.m, J alone, with friction and the measured cogging in the model): 630 rad/s^2 per A
+    % of telemetry iq. Training and validation recordings (measurements/, measurements/validation) agree: the
+    % current-mode angle error jumps from about 0.13 to about 0.5 when J is above 0.7 times this value (the
+    % shaft stays in the detent), and is flat below. Fitting more parameters (static and Coulomb friction)
+    % overfitted the validation data. The cogging model matters here: with the earlier, power-up dependent
+    % cogging the fit gave 352. J follows from Kt, so the simulated currents, speeds and angles do not depend
+    % on Kt itself, but the torque the actuator exerts on a load (the pendulum) does. J is 4.8x the datasheet
+    % value; the datasheet rotor inertia and the true Kt are not resolved.
     m.J_rotor_datasheet_kg_m2 = 933e-7;                    % [datasheet] 933 g*cm^2
-    Kt_over_J_radps2_per_A = 352;                          % [FITTED] current-mode steps, validated on separate recordings
+    Kt_over_J_radps2_per_A = 630;                          % [FITTED] current-mode steps, validated on separate recordings
     m.J_rotor_kg_m2 = e.Kt_dq_Nm_per_A / Kt_over_J_radps2_per_A;   % [FITTED ratio / derived] used by the model
     m.mass_kg       = 0.36;          % [datasheet]
     m.gear_ratio    = 1;             % assumption: datasheet lists no reducer
@@ -85,16 +86,26 @@ function actuator = actuator_params()
     % 2250 deg/s here (acceleration limit of about 500 deg/s^2), so the range above is not measured.
     % Either the curve bends down above 2250 deg/s, or the torque per telemetry-A is smaller than Kt.
 
-    % Cogging (position-dependent) torque, from the slow constant-speed sweeps (python tools/friction_test.py
-    % cogging; measurements/friction/cogging.csv, plot docs/figures/cogging.png). As harmonics of the absolute
-    % shaft angle theta: iq_cogging = sum A_h * cos(h * theta - phi_h), in telemetry A. Its peak-to-peak
-    % value of about 0.55 A matches the 0.3-0.37 A needed to break away from rest, so it is real torque
-    % and not a current-measurement artifact. h = 14 is the pole-pair count, 168 the 24-slot, 28-pole period.
+    % Cogging (position-dependent) torque, from three-turn slow sweeps in both directions at 10 and 20 deg/s
+    % (python tools/friction_test.py sweep --speeds 10 20 --revs 3, then cogging with --harmonics; the fitted
+    % harmonics are read from measurements/friction/cogging.csv, plot docs/figures/cogging.png). As harmonics
+    % of the absolute shaft angle theta: iq_cogging = sum A_h * cos(h * theta - phi_h), in telemetry A.
+    % Fitted on the 10 deg/s passes, the 18 harmonics (multiples of the 14 pole pairs and of the 24 slots up
+    % to 168, the slot-pole period) leave 0.04 A of the independent 20 deg/s passes unexplained, against 0.08 A
+    % for five harmonics and 0.12 A without. A raw angle-binned map is noisier than the harmonic fit and put
+    % false detents into the model, so the harmonics are used.
+    % Caution: the one-per-electrical-turn component (h = 14) fell from 0.18 A to 0.018 A between two sweeps
+    % that were separated by a power cycle, while h = 28 and the slot harmonics did not move. A current offset
+    % that the driver recalibrates at power-up does this, so h = 14 (and maybe h = 28) is a property of the
+    % power-up, not of the motor. Rerun the sweep and the cogging fit after every power cycle, and record the
+    % step tests in the same power-up as the sweep.
     % The model applies it as a resisting torque Kt * iq_cogging(theta + theta0), with theta0 the absolute
     % angle at the start of the run (compare_with_hardware reads it from the step test).
-    m.cogging_harmonics   = [14 28 42 56 168];                       % [MEASURED] per mechanical revolution
-    m.cogging_amplitude_a = [0.1801 0.1126 0.0115 0.0174 0.0557];    % [MEASURED] A
-    m.cogging_phase_rad   = [1.6276 -2.8883 -3.0451 2.8421 1.2366];  % [MEASURED] rad
+    cogging_file = fullfile(fileparts(fileparts(mfilename('fullpath'))), 'measurements', 'friction', 'cogging.csv');
+    cog = readtable(cogging_file);
+    m.cogging_harmonics   = cog.harmonic';                           % [MEASURED] per mechanical revolution
+    m.cogging_amplitude_a = cog.amplitude_a';                        % [MEASURED] A
+    m.cogging_phase_rad   = cog.phase_rad';                          % [MEASURED] rad
     m.cogging_theta_rad   = linspace(0, 2*pi, 5761)';                % [derived] lookup table grid, 0.0625 deg
     m.cogging_torque_Nm   = e.Kt_dq_Nm_per_A * sum(m.cogging_amplitude_a .* ...
         cos(m.cogging_harmonics .* m.cogging_theta_rad - m.cogging_phase_rad), 2);   % [derived] N*m

@@ -1013,7 +1013,7 @@ def cmd_curve(args: argparse.Namespace) -> int:
 
 def cmd_cogging(args: argparse.Namespace) -> int:
     rows = load_traces(args.prefix)
-    harmonics = cogging_harmonics(rows, args.settle, args.max_speed)
+    harmonics = cogging_harmonics(rows, args.settle, args.max_speed, tuple(args.harmonics))
     if not harmonics:
         print("No harmonic could be resolved; use slower segments.")
         return 1
@@ -1098,6 +1098,7 @@ def main(argv: list[str] | None = None) -> int:
     cogging.add_argument("prefix", type=Path, nargs="+", help="sweep prefixes that contain slow segments, e.g. measurements/friction/sweep_low")
     cogging.add_argument("--settle", type=float, default=1.0)
     cogging.add_argument("--max-speed", type=float, default=100.0, help="use segments up to this speed in deg/s")
+    cogging.add_argument("--harmonics", type=int, nargs="+", default=list(DEFAULT_HARMONICS), help="harmonics per revolution to fit")
     cogging.add_argument("--output", type=Path, help="CSV path (default: measurements/friction/cogging.csv)")
     cogging.set_defaults(func=cmd_cogging)
 

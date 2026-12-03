@@ -49,7 +49,7 @@ The SAFE node talks to the real actuator or to the plant emulator on the same bu
 
 ## Results
 
-Friction is linear up to 2250 °/s (Coulomb 0.18 A, viscous 4.3e-5 A per °/s of telemetry iq). The torque ripple with 14 periods per revolution (±0.3 A) explains why the breakaway current from rest depends on the shaft position.
+Friction is linear up to 2250 °/s (Coulomb 0.18 A, viscous 4.3e-5 A per °/s of telemetry iq). The cogging torque comes from three-turn sweeps at 10 and 20 °/s: 18 harmonics (multiples of the 14 pole pairs and of the 24 slots) explain the repeatable ripple down to the noise (0.12 A to 0.04 A on held-out passes), and the model reproduces the hold currents at six angles with 0.04 A rms. The one-per-electrical-turn component (h14) is not a motor property: it fell from 0.18 A to 0.018 A across a power cycle, so the sweep and the step tests must come from the same power-up.
 
 <p>
 <img src="docs/figures/friction_curve.png" width="49%" alt="Friction curve">
@@ -64,17 +64,18 @@ Hardware (black) against simulation (blue) for the same commands, [current](docs
 <img src="docs/figures/compare_position.png" width="32%" alt="Position mode">
 </p>
 
-RMS error as a fraction of the measured range, on the recordings used for tuning / on separate recordings with other amplitudes ([current](docs/figures/compare_current_validation.png), [speed](docs/figures/compare_speed_validation.png), [position](docs/figures/compare_position_validation.png)):
+RMS error as a fraction of the measured range, on the recordings used for tuning / on separate recordings with other amplitudes ([current](docs/figures/compare_current_validation.png), [speed](docs/figures/compare_speed_validation.png), [position](docs/figures/compare_position_validation.png)), and the noise floor, the same test run twice on the hardware:
 
 | Mode | iq | speed | angle |
 |---|---|---|---|
-| current | 0.04 / 0.03 | 0.07 / 0.06 | 0.12 / 0.16 |
-| speed | 0.15 / 0.11 | 0.03 / 0.03 | 0.01 / 0.01 |
-| position | 0.15 / 0.18 | 0.02 / 0.02 | 0.003 / 0.002 |
+| current | 0.05 / 0.03 | 0.03 / 0.05 | 0.07 / 0.13 |
+| speed | 0.15 / 0.12 | 0.03 / 0.03 | 0.011 / 0.007 |
+| position | 0.14 / 0.13 | 0.015 / 0.017 | 0.002 / 0.002 |
+| hardware vs hardware (position test) | 0.054 | 0.009 | 0.001 |
 
-`fit_model.m` fits parameters to the recordings and scores them on the separate ones. Only the rotor inertia was kept: fitting it alone gave almost the whole gain and held up on the new data, while fitting ten parameters gave little more and pushed several to their bounds. The loop gains are already at their optimum. A presliding (LuGre) friction model fitted the tuning recordings better (cost 0.030 to 0.019) but made the validation worse (0.041 to 0.07), so it was not kept. What is left is model structure and data, mainly the position-dependent cogging torque.
+The position angle is at the noise floor, speed within about 2x of it, and iq about 3x above it. `fit_model.m` fits parameters to the recordings and scores them on the separate ones. Only the rotor inertia is fitted (Kt/J = 630 rad/s² per A, from the current-mode steps, where no loop gain is involved); the loop gains are already at their optimum, and fitting more friction parameters overfitted the validation data. A presliding (LuGre) friction model fitted the tuning data better but made the validation worse, so it was not kept.
 
-Known gaps: after a current pulse the real shaft springs back into the detent while the simulated shaft sticks where it stops (friction without presliding); the position-hold current in the simulation shows a slow stick-slip sawtooth that the hardware does not (the iq errors); the speed-loop gain unit is uncertain by a factor of 2 (`speed_gain_scale`) and the position integral gain by a factor of 10 (`position_ki_scale`); Kt itself is not measured, so absolute torques in N·m are uncertain.
+Known gaps: the shaft in current mode settles about 2.6° short of the hardware after the larger pulse (the outcome depends on which detent it falls into); the position-hold current in the simulation shows a slow stick-slip sawtooth where the hardware has a faster, smaller ripple (the iq errors); the speed-loop gain unit is uncertain by a factor of 2 (`speed_gain_scale`) and the position integral gain by a factor of 10 (`position_ki_scale`); Kt itself is not measured, so absolute torques in N·m are uncertain.
 
 ## Usage
 
