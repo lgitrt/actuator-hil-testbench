@@ -29,9 +29,14 @@ flowchart LR
 
 The SAFE node talks to the real actuator or to the plant emulator on the same bus, so one test suite can run against both and the PC logs everything.
 
+Current bench: the actuator (clamped to the plate, free shaft) on the PEAK PCAN-USB adapter.
+
+<img src="docs/figures/test_setup.jpeg" height="420" alt="Test setup: RMD-L-7015 actuator clamped on a plate, PEAK PCAN-USB adapter on the left">
+
 | Part | Status |
 |---|---|
 | PC tools, CAN access, traceability | working |
+| Requirement tests on the real actuator ([tests/hil](tests/hil)) | working, 8 of 12 requirements covered |
 | Actuator characterization (friction, cogging, step responses, controller gains) | working |
 | Simulink actuator model, validated against the actuator | working, gaps below |
 | Reduced real-time model ([simulation/rt](simulation/rt)), single-precision C generated with MATLAB Coder | working, validated against the full model |
@@ -41,13 +46,29 @@ The SAFE node talks to the real actuator or to the plant emulator on the same bu
 ## Approach
 
 1. **Requirements and evidence.** Requirements, hazards and standards notes live in [requirements/](requirements). Tests carry `@pytest.mark.req("ID")`, and [trace_matrix.py](tools/trace_matrix.py) turns the JUnit result into a requirement → test → result table with `NO TEST` gaps.
-2. **Safe CAN access.** [rmd_can.py](tools/rmd_can.py) implements the protocol and a read-only CLI. [rmd_session.py](tools/rmd_session.py) holds the shared safety limits and the command stream; the motor drops commands closer than 3 ms, so it sends one command per 3 ms slot. All tools are unit tested against virtual CAN buses.
-3. **Characterize.** [friction_test.py](tools/friction_test.py) measures Coulomb and viscous friction from speed sweeps and the cogging torque from slow sweeps; [step_test.py](tools/step_test.py) records step responses in current, speed and position mode; [comm_loss_test.py](tools/comm_loss_test.py) checks what the motor does when commands stop.
-4. **Model.** [actuator_model.slx](simulation/actuator_model.slx) is a dq-frame PMSM with the driver's cascade (current PI, speed PI, position planner and PID) and two modes like the driver's commands: current (0xA1) and position-speed (0xA4, or 0xA2 without a position command). Every parameter has a source tag in [actuator_params.m](simulation/actuator_params.m): datasheet, derived, measured, fitted or placeholder. The motor's own controller gains are read with `rmd_can.py params`.
-5. **Validate.** `compare_with_hardware.m` replays each recorded step test in the model and plots both.
-6. **Real time.** [simulation/rt](simulation/rt) holds a reduced model (5 kHz step, current loop as a two-state electrical model, stick-slip friction) as one plain function. `compare_with_hardware(reduced=true)` checks it against the full model (angle and speed within 1.5 % of the range, [position plot](docs/figures/compare_position_reduced.png)) and `rt_codegen` generates single-precision C for the Cortex-M4F.
+2. **Requirement tests.** [tests/hil](tests/hil) verifies the requirements on the real actuator: status reply time, invalid frames, command-stream loss, step responses (metrics in [step_metrics.py](tools/step_metrics.py)), off commands and supply window. Tests marked `hil` need `--hil`; tests that move the shaft also need `--hil-motion`, so a default run never touches the motor. Each limit is written in the requirement text and in the test, and comes from bench measurements.
+3. **Safe CAN access.** [rmd_can.py](tools/rmd_can.py) implements the protocol and a read-only CLI. [rmd_session.py](tools/rmd_session.py) holds the shared safety limits and the command stream; the motor drops commands closer than 3 ms, so it sends one command per 3 ms slot. All tools are unit tested against virtual CAN buses.
+4. **Characterize.** [friction_test.py](tools/friction_test.py) measures Coulomb and viscous friction from speed sweeps and the cogging torque from slow sweeps; [step_test.py](tools/step_test.py) records step responses in current, speed and position mode; [comm_loss_test.py](tools/comm_loss_test.py) checks what the motor does when commands stop.
+5. **Model.** [actuator_model.slx](simulation/actuator_model.slx) is a dq-frame PMSM with the driver's cascade (current PI, speed PI, position planner and PID) and two modes like the driver's commands: current (0xA1) and position-speed (0xA4, or 0xA2 without a position command). Every parameter has a source tag in [actuator_params.m](simulation/actuator_params.m): datasheet, derived, measured, fitted or placeholder. The motor's own controller gains are read with `rmd_can.py params`.
+6. **Validate.** `compare_with_hardware.m` replays each recorded step test in the model and plots both.
+7. **Real time.** [simulation/rt](simulation/rt) holds a reduced model (5 kHz step, current loop as a two-state electrical model, stick-slip friction) as one plain function. `compare_with_hardware(reduced=true)` checks it against the full model (angle and speed within 1.5 % of the range, [position plot](docs/figures/compare_position_reduced.png)) and `rt_codegen` generates single-precision C for the Cortex-M4F.
 
 ## Results
+
+Requirement tests on the real actuator (71 tests including the unit tests, all passing over repeated runs; the traceability matrix is generated with the commands under Usage). Not yet covered: BEN-PWR-001 (inspection), DUT-SAF-002 (undervoltage), DUT-SAF-003 (fault flags) and SIM-VAL-001 (model validity).
+
+| Requirement | Check | Limit (measured) |
+|---|---|---|
+| DUT-COM-001 | status reply time | 10 ms (median 3 ms) |
+| DUT-COM-002 | unknown commands and truncated frames | no motion |
+| DUT-COM-003 | protection 200 ms / off | stops within 1 s (0.2 s) / keeps moving |
+| DUT-CTL-001 | 0.4 A current step | 80 % within 30 ms (15 ms), overshoot below 25 % (5 %) |
+| DUT-CTL-002 | 300 °/s speed step | settles within 1 s (0.56 s), error below 15 °/s (2 °/s) |
+| DUT-CTL-003 | 45° position step | settles within 0.5 s (0.19 s), error below 0.02° (0.011°) |
+| DUT-SAF-001 | shutdown / stop command | speed below 10 °/s within 200 ms (40 to 122 ms) / 600 ms (361 ms) |
+| BEN-PWR-002 | supply voltage | 12 to 24 V |
+
+Two findings from these tests: after a shutdown or stop the motor keeps reporting its last iq, so the off check uses the shaft speed; and a single speed reply is noisy by about 20 °/s, so the tests average over 0.2 s.
 
 Friction is linear up to 2250 °/s (Coulomb 0.18 A, viscous 4.3e-5 A per °/s of telemetry iq). The cogging torque comes from three-turn sweeps at 10 and 20 °/s: 18 harmonics (multiples of the 14 pole pairs and of the 24 slots) explain the repeatable ripple down to the noise (0.12 A to 0.04 A on held-out passes), and the model reproduces the hold currents at six angles with 0.04 A rms. The one-per-electrical-turn component (h14) is not a motor property: it fell from 0.18 A to 0.018 A across a power cycle, so the sweep and the step tests must come from the same power-up.
 
