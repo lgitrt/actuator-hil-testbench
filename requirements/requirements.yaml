@@ -7,7 +7,7 @@
 - id: BEN-PWR-001
   title: Bench supply inrush and current limiting
   text: >
-    The bench supply path shall limit current to TBD A and shall not
+    The bench supply path shall limit current to 6 A and shall not
     collapse below the actuator's minimum supply voltage when the
     actuator is powered up.
   source: "Observed: an unlimited supply collapsed to about 2 V on connection. Datasheet supply range 12-24 V."
@@ -19,7 +19,7 @@
   title: Supply voltage window
   text: >
     The bench shall supply the actuator only within 12 V to 24 V
-    and shall protect the supply line with a fuse rated TBD A.
+    and shall protect the supply line with a fuse rated 18 A.
   source: Datasheet L-7015 (driver input voltage 12-24 V)
   verification: inspection, test (bench)
   safety_relevant: true
@@ -30,7 +30,7 @@
   text: >
     After power-up, the actuator shall answer a read-status request
     (0x9A) sent to ID 0x140 + motor ID with a reply from ID
-    0x240 + motor ID within TBD ms, using 1 Mbit/s standard 11-bit
+    0x240 + motor ID within 10 ms, using 1 Mbit/s standard 11-bit
     data frames with DLC 8.
   source: "Protocol V4.2 sections 1.1 and 2.14"
   verification: test (bench, CAN)
@@ -40,9 +40,12 @@
 - id: DUT-COM-002
   title: Invalid command handling
   text: >
-    The actuator shall not produce motion in response to out-of-range
-    values, invalid-length frames, or unknown command codes. The
-    documented error indication, if any, shall be reported (TBD).
+    The actuator shall not produce motion in response to unknown
+    command codes or truncated frames (DLC 0, 1 and 6), and shall keep
+    answering status requests. Bench result (tests/hil/test_com.py):
+    no motion for any of them. Out-of-range values are not tested
+    because an accepted value would move the shaft fast. The error
+    indication, if any, is not yet checked (TBD).
   source: Protocol manual (TBD); hazard HAZ-005
   verification: test (bench, CAN fault injection)
   safety_relevant: true
@@ -66,6 +69,10 @@
     the reported multi-turn angle can be shifted by one turn, and new commands
     are accepted again without a reset. Open: whether the motor ever resumes
     the old command by itself when communication returns.
+    Automated check (tests/hil/test_command_loss.py): with 200 ms the shaft
+    runs on for less than 1.0 s after the last command (measured 0.19 to
+    0.23 s, once 0.70 s) and accepts new speed commands afterwards; with 0
+    it keeps moving for at least 80 % of a 3 s gap.
   source: "Protocol V4.2 section 2.30; hazard HAZ-005"
   verification: test (bench, CAN fault injection)
   safety_relevant: true
@@ -74,9 +81,11 @@
 - id: DUT-CTL-001
   title: Torque (current) step response
   text: >
-    For a TBD A torque-loop command at TBD V supply, the measured
-    current shall settle within TBD ms with less than TBD% overshoot
-    and shall not exceed the 15 A instantaneous limit.
+    For a 0.4 A torque-loop command at the 20.4 V bench supply, the
+    measured current (status 2, one reply per 6 ms) shall reach 80 %
+    of the command within 30 ms (measured 15 ms) with less than 25 %
+    overshoot (measured up to 5 %) and shall not exceed the 15 A
+    instantaneous limit.
   source: Datasheet (max instant current 15 A, nominal 3.62 A)
   verification: test (bench, CAN telemetry)
   safety_relevant: false
@@ -85,9 +94,12 @@
 - id: DUT-CTL-002
   title: Speed step response
   text: >
-    For a TBD rpm speed command, the measured speed shall settle
-    within TBD ms with a steady-state error below TBD rpm, and shall
-    stay within the 805 rpm maximum no-load speed.
+    For a 300 deg/s (50 rpm) speed command, the measured speed (5-sample
+    moving average) shall settle within +-30 deg/s of the command within
+    1.0 s (measured 0.56 s), the mean speed over the last 0.3 s of a 1.0 s
+    step shall be within 15 deg/s (2.5 rpm) of the command (measured
+    up to 2 deg/s), and the speed shall stay within the 805 rpm maximum
+    no-load speed.
   source: Datasheet (nominal 580 rpm, max no-load 805 rpm)
   verification: test (bench, CAN telemetry)
   safety_relevant: false
@@ -96,8 +108,11 @@
 - id: DUT-CTL-003
   title: Position accuracy
   text: >
-    For a TBD degree position command, the settled position error
-    reported by the encoder shall be below TBD degrees.
+    For a 45 degree position command (speed limit 360 deg/s), the
+    angle shall settle within +-0.5 degrees within 0.5 s (measured
+    0.19 s), and the mean angle over the last 0.2 s of a 1.5 s hold
+    reported by the encoder shall be within 0.02 degrees of the
+    command (measured 0.006 to 0.011 degrees).
   source: Datasheet (control precision 0.01 deg, 18-bit encoder)
   verification: test (bench, CAN telemetry)
   safety_relevant: false
@@ -106,8 +121,14 @@
 - id: DUT-SAF-001
   title: Torque-off command
   text: >
-    After a motor shutdown (0x80) or motor stop (0x81) command, the
-    measured iq shall fall below TBD A within TBD ms.
+    With the shaft spinning at 180 deg/s, the shaft speed shall fall
+    below 10 deg/s within 200 ms after a motor shutdown command (0x80,
+    output off; measured 40 to 122 ms, the shaft is decelerated by
+    friction only) and within 600 ms after a motor
+    stop command (0x81, a controlled stop with the 500 deg/s^2 speed
+    ramp; measured 361 ms). The iq value of status 2 cannot show the
+    current falling: after either command the motor keeps reporting the
+    last iq (0.22 A frozen for at least 1 s).
   source: "Protocol V4.2 sections 2.17 and 2.18"
   verification: test (bench, CAN telemetry)
   safety_relevant: true

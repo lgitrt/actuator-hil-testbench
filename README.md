@@ -81,7 +81,9 @@ Known gaps: the shaft in current mode settles about 2.6° short of the hardware 
 
 ```powershell
 python -m pip install -r requirements-dev.txt
-python -m pytest -q                       # no hardware needed
+python -m pytest -q                       # no hardware needed; hardware tests are skipped
+python -m pytest --hil --hil-motion --junitxml=measurements/junit_hil.xml   # bench: also runs the tests on the real actuator
+python tools/trace_matrix.py --junitxml measurements/junit_hil.xml          # requirement -> test -> result table
 python tools/step_test.py all --release-brake   # bench: motor clamped, free shaft, current-limited 12-24 V supply
 ```
 
@@ -100,7 +102,7 @@ docs/figures/   plots of the bench results and of the comparison
 measurements/   essential raw data: friction sweeps, cogging, step responses, comm-loss traces
 requirements/   requirements, hazard log, standards register
 simulation/     Simulink model, parameters, comparison script
-tests/          pytest tests (unit/ on virtual CAN buses, sil/ traceability demo)
+tests/          pytest tests (unit/ on virtual CAN buses, hil/ requirement tests on the real actuator)
 tools/          bench tools and the traceability matrix
 ```
 

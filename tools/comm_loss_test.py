@@ -92,6 +92,16 @@ def interpret(result: GapResult) -> str:
     return text
 
 
+def recent_speed_dps(rows: list[dict[str, Any]], phase: str, window_s: float = 0.2) -> float | None:
+    """Mean speed of the replies in the last window_s of a phase; single replies are noisy by about 20 deg/s."""
+    replies = [r for r in rows if r["kind"] == "reply" and r["phase"] == phase]
+    if not replies:
+        return None
+    end = replies[-1]["t_s"]
+    recent = [r["speed_dps"] for r in replies if r["t_s"] > end - window_s]
+    return sum(recent) / len(recent)
+
+
 def run_gap_test(
     bus: Any,
     motor_id: int,
@@ -113,8 +123,9 @@ def run_gap_test(
     stream.run_phase("run", run_s, lambda t: speed_dps, CYCLE_PERIOD_S)
     time.sleep(0.02)
     stream.poll()  # collect the replies to the last requests so they are not mistaken for replies after the gap
-    if abs(stream.speed_dps) < 0.8 * abs(speed_dps) or not stream.fine_angles:
-        raise TestAbort(f"the motor did not reach {speed_dps:g} deg/s (speed {stream.speed_dps} deg/s)")
+    spun = recent_speed_dps(rows, "run")
+    if spun is None or abs(spun) < 0.8 * abs(speed_dps) or not stream.fine_angles:
+        raise TestAbort(f"the motor did not reach {speed_dps:g} deg/s (mean speed {spun} deg/s)")
     angle_before = stream.fine_angles[-1]
     last_angle_row = next(r for r in reversed(rows) if r["kind"] == "angle")
     t_before = stream.t0 + last_angle_row["t_s"]
@@ -150,7 +161,8 @@ def run_gap_test(
     stream.last_reply = time.perf_counter()
     try:
         stream.run_phase("resume", resume_s, lambda t: speed_dps, CYCLE_PERIOD_S)
-        resumed = abs(stream.speed_dps) >= 0.8 * abs(speed_dps)
+        resumed_speed = recent_speed_dps(rows, "resume")
+        resumed = resumed_speed is not None and abs(resumed_speed) >= 0.8 * abs(speed_dps)
     except TestAbort:
         resumed = False
     return GapResult(

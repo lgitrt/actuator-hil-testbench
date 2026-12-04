@@ -1,7 +1,7 @@
 .pytest_cache/
 __pycache__/
 *.py[cod]
-junit.xml
+junit*.xml
 matrix.md
 slprj/
 *.slxc
